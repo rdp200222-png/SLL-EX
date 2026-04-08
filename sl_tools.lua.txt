@@ -1,0 +1,544 @@
+--[[
+    SL TOOLS — Studio Lite Helper
+    Fitur:
+      • Undo / Redo
+      • Quick Properties (Size & Position editor)
+      • Snap to Grid
+    Jalankan terpisah dari SL_THEME
+]]
+
+local CoreGui     = game:GetService("CoreGui")
+local Players     = game:GetService("Players")
+local Selection   = game:GetService("Selection")
+local RunService  = game:GetService("RunService")
+local UIS         = game:GetService("UserInputService")
+
+-- ── Cleanup sebelumnya ────────────────────────────────────────
+pcall(function()
+    local old = CoreGui:FindFirstChild("SL_TOOLS")
+    if old then old:Destroy() end
+end)
+
+local root = Instance.new("Folder")
+root.Name   = "SL_TOOLS"
+root.Parent = CoreGui
+
+-- ── Warna ────────────────────────────────────────────────────
+local C = {
+    bg      = Color3.fromRGB(28, 28, 28),
+    panel   = Color3.fromRGB(37, 37, 38),
+    btn     = Color3.fromRGB(50, 50, 50),
+    btnHov  = Color3.fromRGB(65, 65, 65),
+    accent  = Color3.fromRGB(55, 105, 185),
+    red     = Color3.fromRGB(200, 55, 55),
+    green   = Color3.fromRGB(55, 185, 100),
+    white   = Color3.fromRGB(245, 245, 245),
+    grey    = Color3.fromRGB(130, 130, 130),
+    border  = Color3.fromRGB(65, 65, 65),
+}
+
+-- ── ScreenGui ────────────────────────────────────────────────
+local sg = Instance.new("ScreenGui")
+sg.Name             = "SL_ToolsGui"
+sg.ResetOnSpawn     = false
+sg.ZIndexBehavior   = Enum.ZIndexBehavior.Sibling
+sg.IgnoreGuiInset   = true
+sg.Parent           = CoreGui
+
+-- ══════════════════════════════════════════════════════════════
+--  HELPER FUNCTIONS
+-- ══════════════════════════════════════════════════════════════
+
+local function makeCorner(parent, radius)
+    local uc = Instance.new("UICorner")
+    uc.CornerRadius = UDim.new(0, radius or 6)
+    uc.Parent = parent
+end
+
+local function makeStroke(parent, color, thickness)
+    local st = Instance.new("UIStroke")
+    st.Color     = color or C.border
+    st.Thickness = thickness or 1
+    st.Parent    = parent
+end
+
+local function makeBtn(parent, text, bgColor, textColor, size, pos)
+    local btn = Instance.new("TextButton")
+    btn.Size                  = size or UDim2.new(0, 60, 0, 26)
+    btn.Position              = pos  or UDim2.new(0, 0, 0, 0)
+    btn.BackgroundColor3      = bgColor   or C.btn
+    btn.TextColor3            = textColor or C.white
+    btn.Text                  = text
+    btn.TextSize              = 11
+    btn.Font                  = Enum.Font.GothamBold
+    btn.BorderSizePixel       = 0
+    btn.AutoButtonColor       = false
+    btn.Parent                = parent
+    makeCorner(btn, 4)
+
+    btn.MouseEnter:Connect(function()
+        btn.BackgroundColor3 = C.btnHov
+    end)
+    btn.MouseLeave:Connect(function()
+        btn.BackgroundColor3 = bgColor or C.btn
+    end)
+
+    return btn
+end
+
+local function makeLabel(parent, text, size, pos, textSize, color)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size                = size or UDim2.new(1, 0, 0, 18)
+    lbl.Position            = pos  or UDim2.new(0, 0, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3          = color or C.grey
+    lbl.Text                = text
+    lbl.TextSize            = textSize or 10
+    lbl.Font                = Enum.Font.GothamBold
+    lbl.TextXAlignment      = Enum.TextXAlignment.Left
+    lbl.Parent              = parent
+    return lbl
+end
+
+local function makeInput(parent, placeholder, size, pos)
+    local box = Instance.new("TextBox")
+    box.Size                    = size or UDim2.new(1, 0, 0, 24)
+    box.Position                = pos  or UDim2.new(0, 0, 0, 0)
+    box.BackgroundColor3        = C.bg
+    box.TextColor3              = C.white
+    box.PlaceholderColor3       = C.grey
+    box.PlaceholderText         = placeholder or ""
+    box.Text                    = ""
+    box.TextSize                = 11
+    box.Font                    = Enum.Font.Gotham
+    box.BorderSizePixel         = 0
+    box.ClearTextOnFocus        = false
+    box.Parent                  = parent
+    makeCorner(box, 4)
+    makeStroke(box, C.border, 1)
+    return box
+end
+
+-- ── Draggable ────────────────────────────────────────────────
+local function makeDraggable(frame, handle)
+    local dragging, dragStart, startPos = false, nil, nil
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging  = true
+            dragStart = input.Position
+            startPos  = frame.Position
+        end
+    end)
+    handle.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if dragging and (
+            input.UserInputType == Enum.UserInputType.MouseMovement or
+            input.UserInputType == Enum.UserInputType.Touch
+        ) then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+-- ── Main Panel ───────────────────────────────────────────────
+local mainFrame = Instance.new("Frame")
+mainFrame.Name              = "SL_ToolsPanel"
+mainFrame.Size              = UDim2.new(0, 230, 0, 310)
+mainFrame.Position          = UDim2.new(0, 20, 0.5, -155)
+mainFrame.BackgroundColor3  = C.panel
+mainFrame.BorderSizePixel   = 0
+mainFrame.ZIndex            = 100
+mainFrame.Parent            = sg
+makeCorner(mainFrame, 8)
+makeStroke(mainFrame, C.border, 1)
+
+-- Title bar
+local titleBar = Instance.new("Frame")
+titleBar.Size              = UDim2.new(1, 0, 0, 32)
+titleBar.BackgroundColor3  = C.bg
+titleBar.BorderSizePixel   = 0
+titleBar.ZIndex            = 101
+titleBar.Parent            = mainFrame
+makeCorner(titleBar, 8)
+
+-- Tutup rounded bawah title bar
+local titleFix = Instance.new("Frame")
+titleFix.Size             = UDim2.new(1, 0, 0, 8)
+titleFix.Position         = UDim2.new(0, 0, 1, -8)
+titleFix.BackgroundColor3 = C.bg
+titleFix.BorderSizePixel  = 0
+titleFix.ZIndex           = 101
+titleFix.Parent           = titleBar
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size               = UDim2.new(1, -40, 1, 0)
+titleLbl.Position           = UDim2.new(0, 10, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextColor3         = C.white
+titleLbl.Text               = "SL Tools"
+titleLbl.TextSize           = 12
+titleLbl.Font               = Enum.Font.GothamBold
+titleLbl.TextXAlignment     = Enum.TextXAlignment.Left
+titleLbl.ZIndex             = 102
+titleLbl.Parent             = titleBar
+
+-- Minimize button
+local minBtn = Instance.new("TextButton")
+minBtn.Size             = UDim2.new(0, 24, 0, 20)
+minBtn.Position         = UDim2.new(1, -30, 0, 6)
+minBtn.BackgroundColor3 = C.btn
+minBtn.TextColor3       = C.white
+minBtn.Text             = "—"
+minBtn.TextSize         = 10
+minBtn.Font             = Enum.Font.GothamBold
+minBtn.BorderSizePixel  = 0
+minBtn.ZIndex           = 103
+minBtn.Parent           = titleBar
+makeCorner(minBtn, 4)
+
+-- Content frame
+local content = Instance.new("Frame")
+content.Name             = "Content"
+content.Size             = UDim2.new(1, -16, 1, -40)
+content.Position         = UDim2.new(0, 8, 0, 36)
+content.BackgroundTransparency = 1
+content.ZIndex           = 101
+content.Parent           = mainFrame
+
+makeDraggable(mainFrame, titleBar)
+
+-- Minimize logic
+local minimized = false
+local fullSize  = mainFrame.Size
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    if minimized then
+        mainFrame.Size = UDim2.new(0, 230, 0, 32)
+        content.Visible = false
+        minBtn.Text = "+"
+    else
+        mainFrame.Size = fullSize
+        content.Visible = true
+        minBtn.Text = "—"
+    end
+end)
+
+-- ══════════════════════════════════════════════════════════════
+--  SECTION HELPER
+-- ══════════════════════════════════════════════════════════════
+
+local sectionY = 0
+
+local function addSection(title)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size               = UDim2.new(1, 0, 0, 16)
+    lbl.Position           = UDim2.new(0, 0, 0, sectionY)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3         = C.accent
+    lbl.Text               = title:upper()
+    lbl.TextSize           = 9
+    lbl.Font               = Enum.Font.GothamBold
+    lbl.TextXAlignment     = Enum.TextXAlignment.Left
+    lbl.ZIndex             = 102
+    lbl.Parent             = content
+    sectionY = sectionY + 18
+
+    local line = Instance.new("Frame")
+    line.Size             = UDim2.new(1, 0, 0, 1)
+    line.Position         = UDim2.new(0, 0, 0, sectionY - 2)
+    line.BackgroundColor3 = C.border
+    line.BorderSizePixel  = 0
+    line.ZIndex           = 102
+    line.Parent           = content
+    sectionY = sectionY + 4
+end
+
+-- ══════════════════════════════════════════════════════════════
+--  1. UNDO / REDO
+-- ══════════════════════════════════════════════════════════════
+
+addSection("Undo / Redo")
+
+-- Stack history: simpan snapshot CFrame + Size tiap objek yang diselect
+local undoStack = {}
+local redoStack = {}
+local MAX_STACK = 30
+
+local function snapshot()
+    local items = Selection:Get()
+    if #items == 0 then return nil end
+    local snap = {}
+    for _, obj in ipairs(items) do
+        pcall(function()
+            if obj:IsA("BasePart") then
+                snap[#snap+1] = {
+                    obj   = obj,
+                    cf    = obj.CFrame,
+                    size  = obj.Size,
+                    color = obj.Color,
+                    mat   = obj.Material,
+                    anch  = obj.Anchored,
+                }
+            end
+        end)
+    end
+    return #snap > 0 and snap or nil
+end
+
+local function pushUndo()
+    local snap = snapshot()
+    if not snap then return end
+    undoStack[#undoStack+1] = snap
+    if #undoStack > MAX_STACK then table.remove(undoStack, 1) end
+    redoStack = {}  -- clear redo setiap ada aksi baru
+end
+
+local function applySnap(snap)
+    for _, s in ipairs(snap) do
+        pcall(function()
+            if s.obj and s.obj.Parent then
+                s.obj.CFrame    = s.cf
+                s.obj.Size      = s.size
+                s.obj.Color     = s.color
+                s.obj.Material  = s.mat
+                s.obj.Anchored  = s.anch
+            end
+        end)
+    end
+end
+
+local undoStatusLbl = makeLabel(content, "Stack: 0 / 0", UDim2.new(1,0,0,14), UDim2.new(0,0,0,sectionY), 9, C.grey)
+sectionY = sectionY + 16
+
+local undoRowY = sectionY
+sectionY = sectionY + 30
+
+local function updateUndoStatus()
+    undoStatusLbl.Text = "Stack: " .. #undoStack .. " undo / " .. #redoStack .. " redo"
+end
+
+-- Tombol Snapshot (rekam state sekarang)
+local snapBtn = makeBtn(content, "● Snapshot", C.accent, C.white,
+    UDim2.new(0, 100, 0, 26), UDim2.new(0, 0, 0, undoRowY))
+snapBtn.ZIndex = 102
+
+local undoBtn = makeBtn(content, "↩ Undo", C.btn, C.white,
+    UDim2.new(0, 55, 0, 26), UDim2.new(0, 106, 0, undoRowY))
+undoBtn.ZIndex = 102
+
+local redoBtn = makeBtn(content, "↪ Redo", C.btn, C.white,
+    UDim2.new(0, 55, 0, 26), UDim2.new(0, 165, 0, undoRowY))
+redoBtn.ZIndex = 102
+
+snapBtn.MouseButton1Click:Connect(function()
+    pushUndo()
+    updateUndoStatus()
+end)
+
+undoBtn.MouseButton1Click:Connect(function()
+    if #undoStack == 0 then return end
+    -- Sebelum undo, simpan state sekarang ke redo
+    local cur = snapshot()
+    if cur then redoStack[#redoStack+1] = cur end
+    local snap = table.remove(undoStack, #undoStack)
+    applySnap(snap)
+    updateUndoStatus()
+end)
+
+redoBtn.MouseButton1Click:Connect(function()
+    if #redoStack == 0 then return end
+    local cur = snapshot()
+    if cur then undoStack[#undoStack+1] = cur end
+    local snap = table.remove(redoStack, #redoStack)
+    applySnap(snap)
+    updateUndoStatus()
+end)
+
+sectionY = sectionY + 8
+
+-- ══════════════════════════════════════════════════════════════
+--  2. QUICK PROPERTIES
+-- ══════════════════════════════════════════════════════════════
+
+addSection("Quick Properties")
+
+local propStatusLbl = makeLabel(content, "Pilih satu part", UDim2.new(1,0,0,13), UDim2.new(0,0,0,sectionY), 9, C.grey)
+sectionY = sectionY + 15
+
+-- Size
+makeLabel(content, "Size  (X, Y, Z)", UDim2.new(1,0,0,13), UDim2.new(0,0,0,sectionY), 9, C.grey)
+sectionY = sectionY + 14
+
+local szRow = sectionY
+sectionY = sectionY + 28
+
+local sxBox = makeInput(content, "X", UDim2.new(0, 60, 0, 24), UDim2.new(0, 0,   0, szRow))
+local syBox = makeInput(content, "Y", UDim2.new(0, 60, 0, 24), UDim2.new(0, 65,  0, szRow))
+local szBox = makeInput(content, "Z", UDim2.new(0, 60, 0, 24), UDim2.new(0, 130, 0, szRow))
+sxBox.ZIndex = 102; syBox.ZIndex = 102; szBox.ZIndex = 102
+
+-- Position
+makeLabel(content, "Position  (X, Y, Z)", UDim2.new(1,0,0,13), UDim2.new(0,0,0,sectionY), 9, C.grey)
+sectionY = sectionY + 14
+
+local posRow = sectionY
+sectionY = sectionY + 28
+
+local pxBox = makeInput(content, "X", UDim2.new(0, 60, 0, 24), UDim2.new(0, 0,   0, posRow))
+local pyBox = makeInput(content, "Y", UDim2.new(0, 60, 0, 24), UDim2.new(0, 65,  0, posRow))
+local pzBox = makeInput(content, "Z", UDim2.new(0, 60, 0, 24), UDim2.new(0, 130, 0, posRow))
+pxBox.ZIndex = 102; pyBox.ZIndex = 102; pzBox.ZIndex = 102
+
+-- Apply button
+local applyBtn = makeBtn(content, "✓ Apply", C.green, C.white,
+    UDim2.new(0, 100, 0, 26), UDim2.new(0, 0, 0, sectionY))
+applyBtn.ZIndex = 102
+
+-- Read button
+local readBtn = makeBtn(content, "↓ Read", C.btn, C.white,
+    UDim2.new(0, 90, 0, 26), UDim2.new(0, 106, 0, sectionY))
+readBtn.ZIndex = 102
+sectionY = sectionY + 32
+
+local function getSelectedPart()
+    local items = Selection:Get()
+    for _, obj in ipairs(items) do
+        if obj:IsA("BasePart") then return obj end
+    end
+    return nil
+end
+
+local function readProps()
+    local part = getSelectedPart()
+    if not part then propStatusLbl.Text = "Pilih satu part!"; return end
+    propStatusLbl.Text = part.Name
+
+    sxBox.Text = string.format("%.2f", part.Size.X)
+    syBox.Text = string.format("%.2f", part.Size.Y)
+    szBox.Text = string.format("%.2f", part.Size.Z)
+
+    pxBox.Text = string.format("%.2f", part.Position.X)
+    pyBox.Text = string.format("%.2f", part.Position.Y)
+    pzBox.Text = string.format("%.2f", part.Position.Z)
+end
+
+readBtn.MouseButton1Click:Connect(readProps)
+
+applyBtn.MouseButton1Click:Connect(function()
+    local part = getSelectedPart()
+    if not part then propStatusLbl.Text = "Pilih satu part!"; return end
+
+    pushUndo()  -- auto-snapshot sebelum apply
+
+    pcall(function()
+        local sx = tonumber(sxBox.Text)
+        local sy = tonumber(syBox.Text)
+        local sz = tonumber(szBox.Text)
+        if sx and sy and sz then
+            sx = math.max(0.05, sx)
+            sy = math.max(0.05, sy)
+            sz = math.max(0.05, sz)
+            part.Size = Vector3.new(sx, sy, sz)
+        end
+    end)
+
+    pcall(function()
+        local px = tonumber(pxBox.Text)
+        local py = tonumber(pyBox.Text)
+        local pz = tonumber(pzBox.Text)
+        if px and py and pz then
+            part.CFrame = CFrame.new(px, py, pz) * (part.CFrame - part.CFrame.Position)
+        end
+    end)
+
+    propStatusLbl.Text = "Applied!"
+    updateUndoStatus()
+    task.delay(1.5, function() propStatusLbl.Text = part.Name end)
+end)
+
+-- Auto-read saat selection berubah
+Selection.SelectionChanged:Connect(function()
+    task.defer(readProps)
+end)
+
+sectionY = sectionY + 4
+
+-- ══════════════════════════════════════════════════════════════
+--  3. SNAP TO GRID
+-- ══════════════════════════════════════════════════════════════
+
+addSection("Snap to Grid")
+
+local snapEnabled  = false
+local snapInterval = nil  -- koneksi RunService
+
+local snapRowY = sectionY
+sectionY = sectionY + 30
+
+makeLabel(content, "Grid size:", UDim2.new(0, 55, 0, 24), UDim2.new(0, 0, 0, snapRowY + 2), 10, C.grey)
+
+local gridBox = makeInput(content, "1", UDim2.new(0, 45, 0, 24), UDim2.new(0, 58, 0, snapRowY))
+gridBox.Text   = "1"
+gridBox.ZIndex = 102
+
+local snapToggle = makeBtn(content, "OFF", C.btn, C.white,
+    UDim2.new(0, 60, 0, 26), UDim2.new(0, 108, 0, snapRowY))
+snapToggle.ZIndex = 102
+
+local function roundToGrid(val, grid)
+    return math.round(val / grid) * grid
+end
+
+local function applySnap()
+    local grid = tonumber(gridBox.Text) or 1
+    if grid < 0.05 then grid = 0.05 end
+    local items = Selection:Get()
+    for _, obj in ipairs(items) do
+        pcall(function()
+            if obj:IsA("BasePart") then
+                local p = obj.Position
+                obj.CFrame = CFrame.new(
+                    roundToGrid(p.X, grid),
+                    roundToGrid(p.Y, grid),
+                    roundToGrid(p.Z, grid)
+                ) * (obj.CFrame - obj.CFrame.Position)
+            end
+        end)
+    end
+end
+
+snapToggle.MouseButton1Click:Connect(function()
+    snapEnabled = not snapEnabled
+    if snapEnabled then
+        snapToggle.Text             = "ON"
+        snapToggle.BackgroundColor3 = C.green
+        -- Snap setiap 0.2 detik (tidak per-frame biar tidak lag)
+        snapInterval = RunService.Heartbeat:Connect(function()
+            pcall(applySnap)
+        end)
+    else
+        snapToggle.Text             = "OFF"
+        snapToggle.BackgroundColor3 = C.btn
+        if snapInterval then
+            snapInterval:Disconnect()
+            snapInterval = nil
+        end
+    end
+end)
+
+-- ── Resize panel sesuai konten ───────────────────────────────
+local totalH = sectionY + 44 + 8
+mainFrame.Size = UDim2.new(0, 230, 0, totalH)
+fullSize       = mainFrame.Size
+
+print("[SL Tools] ✅ Loaded! Undo/Redo | Quick Properties | Snap to Grid")
